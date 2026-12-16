@@ -3,63 +3,72 @@ import logging
 import os
 from aiogram import Bot, Dispatcher, types
 from aiogram.filters import CommandStart
-from aiohttp import web
+from aiohttp import ClientSession, ClientTimeout, web
 from dotenv import load_dotenv
-import requests
 
 load_dotenv()
 BOT_TOKEN = os.getenv("BOT_TOKEN")
-LIBRETRANSLATE_URL = os.getenv("LIBRETRANSLATE_URL", "https://translate.cutie.dating/translate")
-LIBRETRANSLATE_API_KEY = os.getenv("LIBRETRANSLATE_API_KEY", "")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
 logging.basicConfig(level=logging.INFO)
 
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
-HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/124.0.0.0 Safari/537.36"
-    ),
-    "Content-Type": "application/json",
-}
 
-LIBRE_MIRRORS = [
-    LIBRETRANSLATE_URL,
-    "https://translate.fedilab.app/translate",
-]
+async def translate_text(text: str) -> str | None:
+  """Переводит русский текст на английский, а английский — на русский."""
+  if not GEMINI_API_KEY:
+    logging.error("Не задана переменная окружения GEMINI_API_KEY")
+    return None
 
-
-def _libre_translate(text: str, target_lang: str) -> str | None:
-  source_lang = "ru" if target_lang == "en" else "en"
-  payload = {
-      "q": text,
-      "source": source_lang,
-      "target": target_lang,
-      "format": "text",
+  url = (
+      f"https://generativelanguage.googleapis.com/v1beta/models/"
+      f"{GEMINI_MODEL}:generateContent"
+  )
+  headers = {
+      "Content-Type": "application/json",
+      "x-goog-api-key": GEMINI_API_KEY,
   }
-  if LIBRETRANSLATE_API_KEY:
-    payload["api_key"] = LIBRETRANSLATE_API_KEY
+  payload = {
+      "systemInstruction": {
+          "parts": [{
+              "text": (
+                  "You are a fast bidirectional translator between Russian and "
+                  "English. If the input text is in Russian, translate it to "
+                  "English. If the input text is in English, translate it to "
+                  "Russian. Return ONLY the translated text without "
+                  "explanations, quotes, or extra formatting."
+              )
+          }]
+      },
+      "contents": [{
+          "role": "user",
+          "parts": [{"text": text}],
+      }],
+      "generationConfig": {
+          "temperature": 0.2,
+      },
+  }
 
-  for endpoint in LIBRE_MIRRORS:
-    try:
-      response = requests.post(endpoint, json=payload, headers=HEADERS, timeout=10)
-      if response.status_code != 200:
-        logging.warning(f"LibreTranslate {endpoint} вернул статус {response.status_code}")
-        continue
-      data = response.json()
-      translated = (data.get("translatedText") or "").strip()
-      if translated:
-        return translated
-    except Exception as e:
-      logging.warning(f"Ошибка запроса к {endpoint}: {repr(e)}")
-  return None
+  timeout = ClientTimeout(total=12)
+  async with ClientSession(timeout=timeout) as session:
+    async with session.post(url, headers=headers, json=payload) as resp:
+      body = await resp.text()
+      if resp.status != 200:
+        logging.error(f"Gemini API вернул статус {resp.status}: {body[:300]}")
+        return None
 
+      data = await resp.json(content_type=None)
+      candidates = data.get("candidates") or []
+      if not candidates:
+        logging.warning(f"Gemini API вернул пустой candidates: {body[:300]}")
+        return None
 
-def translate_text(text: str, target_lang: str) -> str | None:
-  return _libre_translate(text, target_lang)
+      parts = (candidates[0].get("content") or {}).get("parts") or []
+      translated = "".join(p.get("text", "") for p in parts).strip()
+      return translated or None
 
 
 @dp.message(CommandStart())
@@ -78,10 +87,7 @@ async def translate_handler(message: types.Message):
     return
 
   try:
-    translated = await asyncio.to_thread(translate_text, text, "en")
-    if not translated or translated.strip().lower() == text.lower():
-      translated = await asyncio.to_thread(translate_text, text, "ru")
-
+    translated = await translate_text(text)
     if translated:
       await message.answer(translated)
     else:
@@ -95,6 +101,7 @@ async def translate_handler(message: types.Message):
     )
 
 
+# Заглушка веб-сервера для Render Free Web Service
 async def handle(request):
   return web.Response(text="Bot is running!")
 
