@@ -23,63 +23,39 @@ HEADERS = {
     )
 }
 
-
-def _google_translate(text: str, target_lang: str) -> str | None:
-  url = "https://translate.googleapis.com/translate_a/single"
-  params = {
-      "client": "gtx",
-      "sl": "auto",
-      "tl": target_lang,
-      "dt": "t",
-      "q": text,
-  }
-  response = requests.get(url, params=params, headers=HEADERS, timeout=8)
-  if response.status_code != 200:
-    logging.warning(
-        f"Google Translate вернул статус {response.status_code}: {response.text[:200]}"
-    )
-    return None
-
-  data = response.json()
-  if not data or not data[0]:
-    return None
-  result = "".join([item[0] for item in data[0] if item and item[0]]).strip()
-  return result or None
+LINGVA_INSTANCES = [
+    "https://lingva.thedaviddelta.com",
+    "https://translate.dr460nf1r3.org",
+    "https://lingva.garudalinux.org",
+    "https://translate.jae.fi",
+]
 
 
-def _mymemory_translate(text: str, target_lang: str) -> str | None:
+def _lingva_translate(text: str, target_lang: str) -> str | None:
   source_lang = "ru" if target_lang == "en" else "en"
-  url = "https://api.mymemory.translated.net/get"
-  params = {"q": text, "langpair": f"{source_lang}|{target_lang}"}
-  response = requests.get(url, params=params, headers=HEADERS, timeout=8)
-  if response.status_code != 200:
-    logging.warning(f"MyMemory вернул статус {response.status_code}")
-    return None
+  encoded_query = requests.utils.quote(text, safe="")
 
-  data = response.json()
-  translated = (
-      data.get("responseData", {}).get("translatedText", "") or ""
-  ).strip()
-  if not translated or translated.upper() == "INVALID LANGUAGE PAIR":
-    return None
-  return translated
+  for base_url in LINGVA_INSTANCES:
+    url = f"{base_url}/api/v1/{source_lang}/{target_lang}/{encoded_query}"
+    try:
+      response = requests.get(url, headers=HEADERS, timeout=8)
+      if response.status_code != 200:
+        logging.warning(
+            f"Lingva {base_url} вернул статус {response.status_code}"
+        )
+        continue
+      data = response.json()
+      translated = (data.get("translation") or "").strip()
+      if translated:
+        return translated
+    except Exception as e:
+      logging.warning(f"Ошибка запроса к {base_url}: {repr(e)}")
+  return None
 
 
 def translate_text(text: str, target_lang: str) -> str | None:
-  """Перевод через Google Translate с резервным запросом на MyMemory."""
-  try:
-    res = _google_translate(text, target_lang)
-    if res:
-      return res
-  except Exception as e:
-    logging.error(f"Ошибка Google Translate ({target_lang}): {repr(e)}")
-
-  try:
-    return _mymemory_translate(text, target_lang)
-  except Exception as e:
-    logging.error(f"Ошибка резервного переводчика ({target_lang}): {repr(e)}")
-
-  return None
+  """Перевод через публичные инстансы Lingva Translate."""
+  return _lingva_translate(text, target_lang)
 
 
 @dp.message(CommandStart())
