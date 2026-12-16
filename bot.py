@@ -9,6 +9,8 @@ import requests
 
 load_dotenv()
 BOT_TOKEN = os.getenv("BOT_TOKEN")
+LIBRETRANSLATE_URL = os.getenv("LIBRETRANSLATE_URL", "https://translate.cutie.dating/translate")
+LIBRETRANSLATE_API_KEY = os.getenv("LIBRETRANSLATE_API_KEY", "")
 
 logging.basicConfig(level=logging.INFO)
 
@@ -20,42 +22,44 @@ HEADERS = {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
         "AppleWebKit/537.36 (KHTML, like Gecko) "
         "Chrome/124.0.0.0 Safari/537.36"
-    )
+    ),
+    "Content-Type": "application/json",
 }
 
-LINGVA_INSTANCES = [
-    "https://lingva.thedaviddelta.com",
-    "https://translate.dr460nf1r3.org",
-    "https://lingva.garudalinux.org",
-    "https://translate.jae.fi",
+LIBRE_MIRRORS = [
+    LIBRETRANSLATE_URL,
+    "https://translate.fedilab.app/translate",
 ]
 
 
-def _lingva_translate(text: str, target_lang: str) -> str | None:
+def _libre_translate(text: str, target_lang: str) -> str | None:
   source_lang = "ru" if target_lang == "en" else "en"
-  encoded_query = requests.utils.quote(text, safe="")
+  payload = {
+      "q": text,
+      "source": source_lang,
+      "target": target_lang,
+      "format": "text",
+  }
+  if LIBRETRANSLATE_API_KEY:
+    payload["api_key"] = LIBRETRANSLATE_API_KEY
 
-  for base_url in LINGVA_INSTANCES:
-    url = f"{base_url}/api/v1/{source_lang}/{target_lang}/{encoded_query}"
+  for endpoint in LIBRE_MIRRORS:
     try:
-      response = requests.get(url, headers=HEADERS, timeout=8)
+      response = requests.post(endpoint, json=payload, headers=HEADERS, timeout=10)
       if response.status_code != 200:
-        logging.warning(
-            f"Lingva {base_url} вернул статус {response.status_code}"
-        )
+        logging.warning(f"LibreTranslate {endpoint} вернул статус {response.status_code}")
         continue
       data = response.json()
-      translated = (data.get("translation") or "").strip()
+      translated = (data.get("translatedText") or "").strip()
       if translated:
         return translated
     except Exception as e:
-      logging.warning(f"Ошибка запроса к {base_url}: {repr(e)}")
+      logging.warning(f"Ошибка запроса к {endpoint}: {repr(e)}")
   return None
 
 
 def translate_text(text: str, target_lang: str) -> str | None:
-  """Перевод через публичные инстансы Lingva Translate."""
-  return _lingva_translate(text, target_lang)
+  return _libre_translate(text, target_lang)
 
 
 @dp.message(CommandStart())
@@ -74,10 +78,7 @@ async def translate_handler(message: types.Message):
     return
 
   try:
-    # Сначала пробуем перевести на английский
     translated = await asyncio.to_thread(translate_text, text, "en")
-
-    # Если текст уже на английском (не изменился или пустой) — переводим на русский
     if not translated or translated.strip().lower() == text.lower():
       translated = await asyncio.to_thread(translate_text, text, "ru")
 
@@ -94,7 +95,6 @@ async def translate_handler(message: types.Message):
     )
 
 
-# Заглушка веб-сервера для Render Free Web Service
 async def handle(request):
   return web.Response(text="Bot is running!")
 
